@@ -1,0 +1,104 @@
+name: Bump ssm-commander
+
+# Keeps Formula/ssm-commander.rb in step with the version published on npm:
+# once a day, or on demand right after `npm publish` with
+#   gh workflow run bump.yml -R rlaace423/homebrew-tap
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "37 15 * * *" # once a day, 00:37 KST
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bump-ssm-commander
+  cancel-in-progress: false
+
+env:
+  FORMULA: Formula/ssm-commander.rb
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+jobs:
+  bump:
+    name: Follow npm
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Checks the tap out into the workspace, links it into Homebrew's tap
+      # directory, trusts it (Homebrew 7) and keeps the token for the push.
+      - name: Set up Homebrew and check out the tap
+        uses: Homebrew/actions/setup-homebrew@master
+        with:
+          stable: true
+          token: ${{ github.token }}
+
+      - name: Compare the formula with npm
+        id: npm
+        run: |
+          current="$(sed -nE 's#^ *url ".*/ssm-commander-([^/"]+)\.tgz"$#\1#p' "$FORMULA")"
+          if [[ -z "$current" ]]; then
+            echo "::error file=$FORMULA::could not read the version from the url line"
+            exit 1
+          fi
+
+          latest_json="$(curl -fsSL --retry 3 https://registry.npmjs.org/ssm-commander/latest)"
+          latest="$(jq -er .version <<<"$latest_json")"
+          tarball="$(jq -er .dist.tarball <<<"$latest_json")"
+          if [[ ! "$latest" =~ ^[0-9A-Za-z.+-]+$ ]] ||
+             [[ "$tarball" != "https://registry.npmjs.org/ssm-commander/-/ssm-commander-$latest.tgz" ]]; then
+            echo "::error::unexpected npm metadata: version '$latest', tarball '$tarball'"
+            exit 1
+          fi
+
+          {
+            echo "current=$current"
+            echo "latest=$latest"
+            echo "tarball=$tarball"
+          } >> "$GITHUB_OUTPUT"
+
+          if [[ "$current" == "$latest" ]]; then
+            echo "bump=false" >> "$GITHUB_OUTPUT"
+            echo "The formula is already at $latest; nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "bump=true" >> "$GITHUB_OUTPUT"
+            echo "The formula is at $current and npm has $latest; updating." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Rewrite url and sha256
+        if: steps.npm.outputs.bump == 'true'
+        env:
+          TARBALL: ${{ steps.npm.outputs.tarball }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ssm-commander.tgz" "$TARBALL"
+          sha256="$(shasum -a 256 "$RUNNER_TEMP/ssm-commander.tgz" | cut -d' ' -f1)"
+          sed -i.bak -E \
+            -e "s#^( *url )\".*\"\$#\1\"$TARBALL\"#" \
+            -e "s#^( *sha256 )\".*\"\$#\1\"$sha256\"#" \
+            "$FORMULA"
+          rm "$FORMULA.bak"
+          git --no-pager diff -- "$FORMULA"
+
+      - name: Audit, install and test the formula
+        if: steps.npm.outputs.bump == 'true'
+        run: |
+          brew audit --strict --online rlaace423/tap/ssm-commander
+          brew install --build-from-source rlaace423/tap/ssm-commander
+          brew test rlaace423/tap/ssm-commander
+
+      - name: Commit and push
+        if: steps.npm.outputs.bump == 'true'
+        env:
+          LATEST: ${{ steps.npm.outputs.latest }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$FORMULA"
+          git commit -m "ssm-commander $LATEST"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+          echo "Pushed ssm-commander $LATEST as $(git rev-parse --short HEAD)." | tee -a "$GITHUB_STEP_SUMMARY"
