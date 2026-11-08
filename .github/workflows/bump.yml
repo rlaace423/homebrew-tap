@@ -33,7 +33,7 @@ jobs:
       # Checks the tap out into the workspace, links it into Homebrew's tap
       # directory, trusts it (Homebrew 7) and keeps the token for the push.
       - name: Set up Homebrew and check out the tap
-        uses: Homebrew/actions/setup-homebrew@master
+        uses: Homebrew/actions/setup-homebrew@main
         with:
           stable: true
           token: ${{ github.token }}
