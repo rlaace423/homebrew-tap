@@ -1,8 +1,8 @@
 class SsmCommander < Formula
   desc "Connect to EC2 instances and ECS containers by name through AWS Session Manager"
   homepage "https://github.com/rlaace423/ssm-commander"
-  url "https://registry.npmjs.org/ssm-commander/-/ssm-commander-1.0.0.tgz"
-  sha256 "58d163063ea3258864341b794ec5a47d867f6d36d8601c540c8e5c0d9f67a7d7"
+  url "https://registry.npmjs.org/ssm-commander/-/ssm-commander-2.0.0.tgz"
+  sha256 "9279555196893d86b5af38161b7a48ca1a3339afd60a6d47034f0c6ee06be59b"
   license "MIT"
 
   depends_on "node"
