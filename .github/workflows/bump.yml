@@ -3,6 +3,10 @@ name: Bump ssm-commander
 # Keeps Formula/ssm-commander.rb in step with the version published on npm:
 # once a day, or on demand right after `npm publish` with
 #   gh workflow run bump.yml -R rlaace423/homebrew-tap
+#
+# The daily comparison runs on Linux. GitHub's macOS runners are short on
+# capacity, and a job that waits 15 minutes for one is cancelled, so only a
+# run that has a new version to build and test asks for one.
 
 on:
   workflow_dispatch:
@@ -10,7 +14,7 @@ on:
     - cron: "37 15 * * *" # once a day, 00:37 KST
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: bump-ssm-commander
@@ -21,22 +25,24 @@ env:
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   HOMEBREW_NO_ENV_HINTS: 1
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  bump:
-    name: Follow npm
-    runs-on: macos-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
+  check:
+    name: Compare with npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      bump: ${{ steps.npm.outputs.bump }}
+      latest: ${{ steps.npm.outputs.latest }}
+      tarball: ${{ steps.npm.outputs.tarball }}
     steps:
-      # Checks the tap out into the workspace, links it into Homebrew's tap
-      # directory, trusts it (Homebrew 7) and keeps the token for the push.
-      - name: Set up Homebrew and check out the tap
-        uses: Homebrew/actions/setup-homebrew@main
+      - name: Check out the tap
+        uses: actions/checkout@v7
         with:
-          stable: true
-          token: ${{ github.token }}
+          persist-credentials: false
 
       - name: Compare the formula with npm
         id: npm
@@ -70,10 +76,26 @@ jobs:
             echo "The formula is at $current and npm has $latest; updating." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
+  bump:
+    name: Update the formula
+    needs: check
+    if: needs.check.outputs.bump == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      # Checks the tap out into the workspace, links it into Homebrew's tap
+      # directory, trusts it (Homebrew 7) and keeps the token for the push.
+      - name: Set up Homebrew and check out the tap
+        uses: Homebrew/actions/setup-homebrew@main
+        with:
+          stable: true
+          token: ${{ github.token }}
+
       - name: Rewrite url and sha256
-        if: steps.npm.outputs.bump == 'true'
         env:
-          TARBALL: ${{ steps.npm.outputs.tarball }}
+          TARBALL: ${{ needs.check.outputs.tarball }}
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/ssm-commander.tgz" "$TARBALL"
           sha256="$(shasum -a 256 "$RUNNER_TEMP/ssm-commander.tgz" | cut -d' ' -f1)"
@@ -85,16 +107,14 @@ jobs:
           git --no-pager diff -- "$FORMULA"
 
       - name: Audit, install and test the formula
-        if: steps.npm.outputs.bump == 'true'
         run: |
           brew audit --strict --online rlaace423/tap/ssm-commander
           brew install --build-from-source rlaace423/tap/ssm-commander
           brew test rlaace423/tap/ssm-commander
 
       - name: Commit and push
-        if: steps.npm.outputs.bump == 'true'
         env:
-          LATEST: ${{ steps.npm.outputs.latest }}
+          LATEST: ${{ needs.check.outputs.latest }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
